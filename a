@@ -625,4 +625,424 @@ def create_matched_sheet_table(matched_pairs, method, p, wnc, tol):
 
     for sh1, sh2 in matched_pairs:
         sh1_no, sh1_length = sh1[0], sh1[2]
-        sh2_no, sh2_length = sh2
+        sh2_no, sh2_length = sh2[0], sh2[2]
+
+        c_value = calculate_pair_c_value(
+            sh1_length, sh2_length, odd_even,
+            same_direction, p, wnc, tol
+        )
+        shear_length = calculate_shear_length(
+            sh1_length, sh2_length, c_value
+        )
+
+        table.append({
+            "sh1_no": sh1_no,
+            "sh1_length": sh1_length,
+            "sh2_no": sh2_no,
+            "sh2_length": sh2_length,
+            "shear_length": shear_length,
+            "c_value": c_value,
+        })
+
+    return table
+
+
+def collect_heal_results(four_sheet_groups, two_sheet_table, stage):
+    results = []
+
+    for group in four_sheet_groups:
+        results.append({
+            "stage": stage,
+            "scheme": 4,
+            "sh1_no": group["sh1_no"],
+            "sh1_length": group["sh1_length"],
+            "sh2_no": group["sh2_no"],
+            "sh2_length": group["sh2_length"],
+            "sh3_no": group["sh3_no"],
+            "sh3_length": group["sh3_length"],
+            "sh4_no": group["sh4_no"],
+            "sh4_length": group["sh4_length"],
+            "c_value": group["c_value"],
+            "g_value": group["g_value"],
+            "heal_length": group["heal_length"],
+        })
+
+    for pair in two_sheet_table:
+        results.append({
+            "stage": stage,
+            "scheme": 2,
+            "sh1_no": pair["sh1_no"],
+            "sh1_length": pair["sh1_length"],
+            "sh2_no": pair["sh2_no"],
+            "sh2_length": pair["sh2_length"],
+            "sh3_no": None,
+            "sh3_length": None,
+            "sh4_no": None,
+            "sh4_length": None,
+            "c_value": pair["c_value"],
+            "g_value": None,
+            "heal_length": pair["shear_length"],
+        })
+
+    return results
+
+
+def display_final_heal_table(all_results):
+    if not all_results:
+        print("\nNo HEAL matching results available.")
+        return
+
+    schemes_used = {row["scheme"] for row in all_results}
+    max_scheme = max(schemes_used)
+
+    print("\n" + "=" * 120)
+    print(38*" ","Sheet Match & HEAL Shear Length Calculation")
+    print("=" * 120)
+
+    if max_scheme == 2:
+        print(
+            f"{'SH1 No.':>9}{'SH1 Length':>13}"
+            f"{'SH2 No.':>9}{'SH2 Length':>13}"
+            f"{'HEAL Length':>15}{'C':>10}"
+        )
+        print("-" * 69)
+        previous_stage = None
+
+        for row in all_results:
+            current_stage = row["stage"]
+            if previous_stage is not None and current_stage != previous_stage:
+                print()
+
+            print(
+                f"{row['sh1_no']:>9}"
+                f"{row['sh1_length']:>13.0f}"
+                f"{row['sh2_no']:>9}"
+                f"{row['sh2_length']:>13.0f}"
+                f"{row['heal_length']:>15.0f}"
+                f"{row['c_value']:>10.0f}"
+            )
+            previous_stage = current_stage
+
+    else:
+        print(
+            f"{'SH1 No.':>9}{'SH1 Length':>13}"
+            f"{'SH2 No.':>9}{'SH2 Length':>13}"
+            f"{'SH3 No.':>9}{'SH3 Length':>13}"
+            f"{'SH4 No.':>9}{'SH4 Length':>13}"
+            f"{'C':>8}{'G':>8}{'HEAL Length':>14}"
+        )
+        print("-" * 120)
+
+        def display_value(value, width, decimals=False):
+            if value is None:
+                return f"{'':>{width}}"
+            if decimals:
+                return f"{value:>{width}.0f}"
+            return f"{value:>{width}}"
+
+        previous_stage = None
+
+        for row in all_results:
+            current_stage = row["stage"]
+            if previous_stage is not None and current_stage != previous_stage:
+                print()
+
+            print(
+                display_value(row["sh1_no"], 9)
+                + display_value(row["sh1_length"], 13, True)
+                + display_value(row["sh2_no"], 9)
+                + display_value(row["sh2_length"], 13, True)
+                + display_value(row["sh3_no"], 9)
+                + display_value(row["sh3_length"], 13, True)
+                + display_value(row["sh4_no"], 9)
+                + display_value(row["sh4_length"], 13, True)
+                + display_value(row["c_value"], 8, True)
+                + display_value(row["g_value"], 8, True)
+                + display_value(row["heal_length"], 14, True)
+            )
+            previous_stage = current_stage
+
+
+def combine_four_sheet_pairs(pair_table, max_shear_length, qty):
+
+    threshold = int((max_shear_length - 95) / 2)
+
+    four_sheet_groups = []
+    remaining_pairs = []
+
+    def is_pair_eligible(pair):
+        return int(pair["shear_length"] - 70) <= threshold
+
+    def create_four_sheet_group(pair_a, pair_b):
+
+        a1, a2 = pair_a["sh1_no"], pair_a["sh2_no"]
+        b1, b2 = pair_b["sh1_no"], pair_b["sh2_no"]
+
+        # Four different sheets are required for a normal group.
+        if len({a1, a2, b1, b2}) != 4:
+            return None
+
+        # Preserve the opposite-direction parity condition.
+        if a2 % 2 == b1 % 2:
+            return None
+
+        sh1_length = pair_a["sh1_length"]
+        sh2_length = pair_a["sh2_length"]
+        sh3_length = pair_b["sh1_length"]
+        sh4_length = pair_b["sh2_length"]
+
+        c_value = pair_a["c_value"]
+        g_value = pair_b["c_value"]
+
+        heal_length = (
+            sh1_length + sh2_length
+            + sh3_length + sh4_length
+            + 70 + 25 + c_value + g_value
+        )
+
+        if heal_length > max_shear_length:
+            return None
+
+        return {
+            "sh1_no": a1,
+            "sh1_length": sh1_length,
+            "sh2_no": a2,
+            "sh2_length": sh2_length,
+            "sh3_no": b1,
+            "sh3_length": sh3_length,
+            "sh4_no": b2,
+            "sh4_length": sh4_length,
+            "c_value": c_value,
+            "g_value": g_value,
+            "heal_length": heal_length,
+        }
+
+    def create_repeated_pair_group(pair):
+
+        sh1_no = pair["sh1_no"]
+        sh2_no = pair["sh2_no"]
+
+        sh1_length = pair["sh1_length"]
+        sh2_length = pair["sh2_length"]
+
+        c_value = pair["c_value"]
+
+        heal_length = (
+            2 * (sh1_length + sh2_length)
+            + 70 + 25 + 2 * c_value
+        )
+
+        if heal_length > max_shear_length:
+            return None
+
+        return {
+            "sh1_no": sh1_no,
+            "sh1_length": sh1_length,
+            "sh2_no": sh2_no,
+            "sh2_length": sh2_length,
+            "sh3_no": sh1_no,
+            "sh3_length": sh1_length,
+            "sh4_no": sh2_no,
+            "sh4_length": sh2_length,
+            "c_value": c_value,
+            "g_value": c_value,
+            "heal_length": heal_length,
+        }
+
+    # Process pairs in fixed consecutive groups.
+    i = 0
+
+    while i < len(pair_table):
+
+        pair_a = pair_table[i]
+
+        # A final unmatched pair is repeated as a four-sheet group.
+        if i == len(pair_table) - 1:
+
+            if is_pair_eligible(pair_a):
+                repeated_group = create_repeated_pair_group(pair_a)
+
+                if repeated_group is not None:
+                    four_sheet_groups.append(repeated_group)
+                else:
+                    remaining_pairs.append(pair_a)
+            else:
+                remaining_pairs.append(pair_a)
+
+            i += 1
+            continue
+
+        pair_b = pair_table[i + 1]
+
+        # Attempt only the prescribed consecutive pair combination.
+        if (
+            is_pair_eligible(pair_a)
+            and is_pair_eligible(pair_b)
+        ):
+
+            group = create_four_sheet_group(pair_a, pair_b)
+
+            if group is not None:
+                four_sheet_groups.append(group)
+            else:
+                remaining_pairs.extend([pair_a, pair_b])
+
+        else:
+            remaining_pairs.extend([pair_a, pair_b])
+
+        # Move to the next fixed pair group.
+        i += 2
+
+    return four_sheet_groups, remaining_pairs
+
+
+def run_matching(odd_sheets, even_sheets, params):
+    all_sheets = sorted(odd_sheets + even_sheets, key=lambda x: x[0])
+    total_sheets = len(all_sheets)
+
+    print("\n" + "=" * 68)
+    print("             FIXED ODD-EVEN OPPOSITE-DIRECTION MATCHING")
+    print("=" * 68)
+
+    if total_sheets < 2:
+        print("WARNING: At least two sheets are required for matching.")
+        return None
+
+    if total_sheets % 2 != 0:
+        print("WARNING: The generated sheet quantity is odd:", total_sheets)
+        print("The new matching process requires an even sheet quantity.")
+        print("Complete the approved sheet-quantity adjustment before matching.")
+        return None
+
+    try:
+        adjusted_wnc, iterations, first_sheet, last_sheet = (
+            find_zero_shm_notch_width(all_sheets, params)
+        )
+    except ValueError as error:
+        print("MATCHING STOPPED:", error)
+        return None
+
+    print("Initial Corrected Notch Width :", round(params["wnc"], 1), "mm")
+    print("Notch Width Increment         : 2.00 mm per iteration")
+    print("Iterations Required           :", iterations)
+    nof = round((adjusted_wnc-params["wnc"])/2)
+    print("Notch Offset                  :",nof, "mm")
+    print("Adjusted Corrected Notch Width:", round(adjusted_wnc, 1), "mm")
+    print("Reference Pair                :", first_sheet[0], "-", last_sheet[0])
+    print("Reference Pair SHM            : 0 mm")
+    
+    # Pair odd sheets with even sheets in reverse order.
+    # Example: (1, n), (3, n-2), (5, n-4)...
+
+    matched_pairs = [
+        (odd_sheets[index], even_sheets[-(index + 1)])
+        for index in range(len(odd_sheets))
+    ]
+
+    matched_table = create_matched_sheet_table(
+        matched_pairs, "Odd-Even Opposite Direction",
+        params["p"], adjusted_wnc, params["tol"]
+    )
+
+    # Verify that the common notch-width adjustment gives zero SHM
+    # throughout the complete inward-matching sequence.
+    nonzero_pairs = [row for row in matched_table if row["c_value"] != 0]
+    if nonzero_pairs:
+        print("WARNING: The common notch width did not produce zero SHM for")
+        print("all inward pairs. Matching has been stopped for review.")
+        for row in nonzero_pairs:
+            print(
+                f"  Pair {row['sh1_no']}-{row['sh2_no']}: "
+                f"C/SHM = {row['c_value']} mm"
+            )
+        return None
+
+    print("Total Odd-Even Pairs Formed   :", len(matched_table))
+    print("SHM = 0 Pairs                 :", len(matched_table))
+
+    print("\nApplying the existing four-sheet grouping conditions...")
+    four_sheet_groups, remaining_two_sheet_pairs = combine_four_sheet_pairs(
+        matched_table, params["max_shear_length"], params["qty"]
+    )
+    print("Four-Sheet Groups Formed      :", len(four_sheet_groups))
+    print("Remaining Two-Sheet Pairs    :", len(remaining_two_sheet_pairs))
+
+    all_heal_results = collect_heal_results(
+        four_sheet_groups, remaining_two_sheet_pairs, stage=1
+    )
+    display_final_heal_table(all_heal_results)
+
+    if check_two_sheet_shear_limit(
+        remaining_two_sheet_pairs, params["max_shear_length"]
+    ):
+        print("\nWARNING: One or more remaining two-sheet HEAL lengths exceed")
+        print("the machine shearing limit. Review the HEAL grouping results.")
+    else:
+        print("\nAll remaining two-sheet HEAL lengths are within the machine limit.")
+
+    return {
+        "heal_results": all_heal_results,
+        "adjusted_wnc": adjusted_wnc,
+        "iterations": iterations,
+        "notch_offset": nof
+    }
+
+
+def calculate_wastage_percentage(odd_sheets, even_sheets, all_heal_results):
+    total_sheet_length = sum(sheet[2] for sheet in odd_sheets + even_sheets)
+
+    # Apply special weighting only to the HEAL length used in this
+    # wastage calculation. The displayed/final HEAL cutting lengths remain unchanged.
+    total_heal_length = 0.0
+    half_weight_rows = 0
+    quarter_weight_rows = 0
+
+    for row in all_heal_results:
+        heal_length = row["heal_length"]
+        scheme = row.get("scheme")
+
+        if (scheme == 2
+            and row.get("sh1_no") is not None
+            and row.get("sh1_no") == row.get("sh2_no")):
+            # Repeated two-sheet pair: count 50% of its HEAL length.
+            total_heal_length += heal_length * 0.50
+            half_weight_rows += 1
+
+        elif (scheme == 4
+            and row.get("sh1_no") is not None
+            and row.get("sh1_no") == row.get("sh2_no")
+            == row.get("sh3_no") == row.get("sh4_no")):
+            # All four sheet references are identical: count 25% of its HEAL length.
+            total_heal_length += heal_length * 0.25
+            quarter_weight_rows += 1
+
+        else:
+            total_heal_length += heal_length
+
+    wastage_length = int(total_heal_length) - int(total_sheet_length)
+
+    if total_heal_length <= 0:
+        wastage_percentage = 0.0
+    else:
+        wastage_percentage = (wastage_length / total_sheet_length) * 100
+
+    print("\n" + "=" * 60)
+    print("                 MATERIAL WASTAGE SUMMARY")
+    print("=" * 60)
+    print(f"Total Generated Sheet Length : {total_sheet_length:.0f} mm")
+    print(f"Adjusted HEAL Cutting Length : {total_heal_length:.0f} mm")
+    if half_weight_rows:
+        print(f"2-sheet pairs weighted at 50%: {half_weight_rows}")
+    if quarter_weight_rows:
+        print(f"4-sheet groups weighted at 25%: {quarter_weight_rows}")
+    print(f"Total Wastage Length         : {wastage_length:.0f} mm")
+    print(f"Wastage Percentage           : {wastage_percentage:.1f} %")
+
+    return {
+        "total_sheet_length": total_sheet_length,
+        "total_heal_length": total_heal_length,
+        "wastage_length": wastage_length,
+        "wastage_percentage": wastage_percentage,
+        "half_weight_rows": half_weight_rows,
+        "quarter_weight_rows": quarter_weight_rows,
+    }
